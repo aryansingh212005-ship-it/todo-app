@@ -3,10 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 
-void main() {
-  runApp(const TodoApp());
-}
-
 class TodoApp extends StatelessWidget {
   const TodoApp({super.key});
 
