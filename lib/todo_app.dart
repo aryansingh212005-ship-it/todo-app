@@ -1,16 +1,28 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
+
+const String appShareLink = 'https://github.com/topics/todo-list-app';
 
 class TodoApp extends StatelessWidget {
   const TodoApp({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final scheme = ColorScheme.fromSeed(seedColor: Colors.teal);
     return MaterialApp(
-      title: 'Advanced Todo App',
-      theme: ThemeData(primarySwatch: Colors.blue, useMaterial3: true),
+      title: 'Classico — Todo',
+      theme: ThemeData(
+        colorScheme: scheme,
+        useMaterial3: true,
+        textTheme: Typography.blackMountainView.apply(
+          bodyColor: Colors.grey[900],
+          displayColor: Colors.grey[900],
+        ),
+      ),
       home: const TodoScreen(),
       debugShowCheckedModeBanner: false,
     );
@@ -88,6 +100,7 @@ class _TodoScreenState extends State<TodoScreen> {
   Category? selectedCategory;
   Priority? selectedPriority;
   bool showCompleted = true;
+  bool showCreatedTime = true;
 
   final TextEditingController titleController = TextEditingController();
   final TextEditingController descriptionController = TextEditingController();
@@ -128,7 +141,150 @@ class _TodoScreenState extends State<TodoScreen> {
         // ignore: avoid_print
         print('Error loading todos: $e');
       }
+    } else {
+      // First run: seed with sample todos if not initialized
+      final initialized = prefs.getBool('initialized') ?? false;
+      if (!initialized) {
+        final sample = [
+          Todo(
+            id: DateTime.now().toString(),
+            title: 'Welcome to Classico',
+            description: 'This is a sample todo to get you started.',
+            createdAt: DateTime.now(),
+            priority: Priority.medium,
+            category: Category.personal,
+          ),
+          Todo(
+            id: DateTime.now().add(const Duration(seconds: 1)).toString(),
+            title: 'Add tasks',
+            description: 'Use the + button to add your own tasks.',
+            createdAt: DateTime.now(),
+            priority: Priority.low,
+            category: Category.work,
+          ),
+          Todo(
+            id: DateTime.now().add(const Duration(seconds: 2)).toString(),
+            title: 'Export / Import',
+            description: 'Try exporting your todos to the clipboard.',
+            createdAt: DateTime.now(),
+            priority: Priority.low,
+            category: Category.other,
+          ),
+        ];
+        setState(() {
+          todos = sample;
+          applyFilters();
+        });
+        await prefs.setString('todos', jsonEncode(todos.map((t) => t.toJson()).toList()));
+        await prefs.setBool('initialized', true);
+      }
     }
+  }
+
+  Future<void> exportTodos() async {
+    final jsonStr = jsonEncode(todos.map((t) => t.toJson()).toList());
+    await Clipboard.setData(ClipboardData(text: jsonStr));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Todos copied to clipboard')),
+      );
+    }
+  }
+
+  Future<void> importTodosFromClipboard() async {
+    final data = await Clipboard.getData('text/plain');
+    final text = data?.text;
+    if (text == null || text.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Clipboard is empty')), 
+        );
+      }
+      return;
+    }
+    try {
+      final decoded = jsonDecode(text) as List;
+      final imported = decoded.map((item) => Todo.fromJson(item)).toList();
+      setState(() {
+        todos.addAll(imported);
+        applyFilters();
+      });
+      await saveTodos();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Imported todos from clipboard')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to import: invalid JSON')),
+        );
+      }
+    }
+  }
+
+  Future<void> copyAppLink() async {
+    await Clipboard.setData(ClipboardData(text: appShareLink));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('App link copied to clipboard')),
+      );
+    }
+  }
+
+  void showSettingsDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Settings'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SwitchListTile(
+              title: const Text('Show completed tasks'),
+              value: showCompleted,
+              onChanged: (value) {
+                Navigator.of(context).pop();
+                setState(() {
+                  showCompleted = value;
+                  applyFilters();
+                });
+              },
+            ),
+            SwitchListTile(
+              title: const Text('Show note creation time'),
+              value: showCreatedTime,
+              onChanged: (value) {
+                Navigator.of(context).pop();
+                setState(() {
+                  showCreatedTime = value;
+                });
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('Version'),
+              subtitle: const Text('1.1.0+1'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void exitApp() {
+    if (kIsWeb) {
+      return;
+    }
+    SystemNavigator.pop();
   }
 
   void applyFilters() {
@@ -339,16 +495,23 @@ class _TodoScreenState extends State<TodoScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: const Padding(
+          padding: EdgeInsets.only(left: 12.0),
+          child: Icon(
+            Icons.task_alt,
+            size: 28,
+          ),
+        ),
         title: const Text('My Todos'),
         elevation: 0,
         actions: [
-          PopupMenuButton(
-            onSelected: (value) {
-              setState(() {
-                showCompleted = value;
-                applyFilters();
-              });
-            },
+          IconButton(
+            tooltip: 'Copy app link',
+            icon: const Icon(Icons.link),
+            onPressed: copyAppLink,
+          ),
+          PopupMenuButton<bool>(
+            tooltip: 'Filter todos',
             itemBuilder: (context) => [
               PopupMenuItem(
                 value: true,
@@ -371,11 +534,60 @@ class _TodoScreenState extends State<TodoScreen> {
                 ),
               ),
             ],
+            onSelected: (value) {
+              setState(() {
+                showCompleted = value;
+                applyFilters();
+              });
+            },
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            itemBuilder: (context) => [
+              const PopupMenuItem(value: 'settings', child: Text('Settings')),
+              const PopupMenuItem(value: 'exit', child: Text('Exit App')),
+            ],
+            onSelected: (value) {
+              if (value == 'settings') {
+                showSettingsDialog();
+              } else if (value == 'exit') {
+                exitApp();
+              }
+            },
           ),
         ],
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Image.asset(
+                  'assets/images/app_icon.png',
+                  width: 44,
+                  height: 44,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Classico Todo',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Desktop-ready tasks, notes, and reminders.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.all(8),
@@ -433,6 +645,38 @@ class _TodoScreenState extends State<TodoScreen> {
                           'Add one to get started',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
+                        const SizedBox(height: 16),
+                        Image.asset(
+                          'assets/images/illustration.png',
+                          height: 150,
+                          fit: BoxFit.contain,
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            ElevatedButton.icon(
+                              onPressed: showAddTodoDialog,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Add Todo'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                // add sample todos again
+                                final prefs = await SharedPreferences.getInstance();
+                                await prefs.setBool('initialized', false);
+                                await loadTodos();
+                              },
+                              icon: const Icon(Icons.auto_fix_high),
+                              label: const Text('Add Sample Todos'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: importTodosFromClipboard,
+                              icon: const Icon(Icons.input),
+                              label: const Text('Import Todos'),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   )
@@ -446,6 +690,7 @@ class _TodoScreenState extends State<TodoScreen> {
                         onToggle: () => toggleTodo(todo.id),
                         onDelete: () => deleteTodo(todo.id),
                         getPriorityColor: getPriorityColor,
+                        showCreatedTime: showCreatedTime,
                       );
                     },
                   ),
@@ -453,9 +698,75 @@ class _TodoScreenState extends State<TodoScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: showAddTodoDialog,
-        tooltip: 'Add Todo',
-        child: const Icon(Icons.add),
+        onPressed: () => showModalBottomSheet(
+          context: context,
+          builder: (context) => SafeArea(
+            child: Wrap(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.add),
+                  title: const Text('Add Todo'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    showAddTodoDialog();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.copy),
+                  title: const Text('Export Todos (clipboard)'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    exportTodos();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.input),
+                  title: const Text('Import Todos (clipboard)'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    importTodosFromClipboard();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.link),
+                  title: const Text('Copy App Link'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    copyAppLink();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.auto_fix_high),
+                  title: const Text('Add Sample Todos'),
+                  onTap: () async {
+                    Navigator.of(context).pop();
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setBool('initialized', false);
+                    await loadTodos();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.settings),
+                  title: const Text('Settings'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    showSettingsDialog();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.exit_to_app),
+                  title: const Text('Exit App'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    exitApp();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        tooltip: 'Menu',
+        child: const Icon(Icons.menu),
       ),
     );
   }
@@ -466,6 +777,7 @@ class TodoCard extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback onDelete;
   final Color Function(Priority) getPriorityColor;
+  final bool showCreatedTime;
 
   const TodoCard({
     super.key,
@@ -473,6 +785,7 @@ class TodoCard extends StatelessWidget {
     required this.onToggle,
     required this.onDelete,
     required this.getPriorityColor,
+    required this.showCreatedTime,
   });
 
   @override
@@ -512,7 +825,7 @@ class TodoCard extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: getPriorityColor(todo.priority).withValues(alpha: 0.2),
+                    color: getPriorityColor(todo.priority).withAlpha(51),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
@@ -531,7 +844,7 @@ class TodoCard extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.blue.withValues(alpha: 0.2),
+                    color: Colors.blue.withAlpha(51),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
@@ -551,7 +864,7 @@ class TodoCard extends StatelessWidget {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.orange.withValues(alpha: 0.2),
+                      color: Colors.orange.withAlpha(51),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Row(
@@ -575,6 +888,13 @@ class TodoCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (showCreatedTime) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Created: ${DateFormat('MMM dd, yyyy HH:mm').format(todo.createdAt)}',
+                style: TextStyle(color: Colors.grey[600], fontSize: 12),
+              ),
+            ],
           ],
         ),
         trailing: IconButton(
